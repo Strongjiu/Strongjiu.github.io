@@ -18,6 +18,7 @@ from pathlib import Path
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.units import mm
+from reportlab.pdfgen.canvas import Canvas
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.cidfonts import UnicodeCIDFont
 from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle
@@ -33,6 +34,25 @@ class AssessmentItem:
     weight: int
 
 
+@dataclass(frozen=True)
+class InternInfo:
+    name: str
+    gender: str
+    birth_date: str  # YYYY-MM-DD
+    school: str
+    college: str
+    major: str
+    student_id: str
+    phone: str
+    email: str
+    department: str
+    position: str
+    mentor: str
+    start_date: str  # YYYY-MM-DD
+    end_date: str  # YYYY-MM-DD
+    assess_date: str  # YYYY-MM-DD
+
+
 def _register_fonts() -> None:
     # 重复注册不会报错，但做一次即可
     try:
@@ -46,10 +66,59 @@ def _p(text: str, style: ParagraphStyle) -> Paragraph:
     return Paragraph(text.replace("\n", "<br/>"), style)
 
 
-def build_pdf(out_path: Path) -> Path:
+def _draw_demo_stamp(canvas: Canvas, page_w: float, page_h: float) -> None:
+    """
+    仅绘制“公司印章（示意）”占位章。
+    注意：这不是任何真实公司公章/电子章，不具备法律效力，仅用于排版占位。
+    """
+    red = colors.HexColor("#c40000")
+    canvas.saveState()
+    canvas.setStrokeColor(red)
+    canvas.setFillColor(red)
+    canvas.setLineWidth(1.6)
+
+    # 放在第二页右下角附近（避开页边距）
+    cx = page_w - 34 * mm
+    cy = 55 * mm
+    r = 18 * mm
+
+    canvas.circle(cx, cy, r, stroke=1, fill=0)
+    canvas.circle(cx, cy, r - 2.2 * mm, stroke=1, fill=0)
+
+    canvas.setFont(FONT_NAME, 9.5)
+    canvas.drawCentredString(cx, cy + 2 * mm, "公司印章")
+    canvas.setFont(FONT_NAME, 8.8)
+    canvas.drawCentredString(cx, cy - 5 * mm, "（示意）")
+    canvas.setFont(FONT_NAME, 7.8)
+    canvas.drawCentredString(cx, cy - 11 * mm, "请替换为官方章")
+
+    canvas.restoreState()
+
+
+def build_pdf(out_path: Path, info: InternInfo) -> Path:
     _register_fonts()
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
+
+    page_w, page_h = A4
+
+    def _on_first_page(canvas: Canvas, doc) -> None:
+        # 预留：如需页眉页脚可在此添加
+        canvas.saveState()
+        canvas.setFont(FONT_NAME, 8.5)
+        canvas.setFillColor(colors.grey)
+        canvas.drawRightString(page_w - 18 * mm, 10 * mm, "自动生成模板（含示意章占位）")
+        canvas.restoreState()
+
+    def _on_later_pages(canvas: Canvas, doc) -> None:
+        # 在第 2 页绘制示意章占位
+        if getattr(doc, "page", 0) == 2:
+            _draw_demo_stamp(canvas, page_w, page_h)
+        canvas.saveState()
+        canvas.setFont(FONT_NAME, 8.5)
+        canvas.setFillColor(colors.grey)
+        canvas.drawRightString(page_w - 18 * mm, 10 * mm, f"第 {doc.page} 页")
+        canvas.restoreState()
 
     doc = SimpleDocTemplate(
         str(out_path),
@@ -102,31 +171,56 @@ def build_pdf(out_path: Path) -> Path:
     story.append(Spacer(1, 4 * mm))
 
     # 基本信息表
+    # 使用两列表头+值的方式，保证对齐更整齐
+    label_style = ParagraphStyle(
+        name="LabelCN",
+        fontName=FONT_NAME,
+        fontSize=10.2,
+        leading=14,
+        textColor=colors.black,
+    )
+    value_style = ParagraphStyle(
+        name="ValueCN",
+        fontName=FONT_NAME,
+        fontSize=10.2,
+        leading=14,
+        textColor=colors.black,
+    )
+
     info_rows = [
-        ["姓名：__________", "性别：____", "出生日期：____年__月__日"],
-        ["学校：____________________", "学院：________________", "专业：________________"],
-        ["学号：____________________", "联系电话：____________________", "邮箱：____________________"],
-        ["实习部门：__________________", "实习岗位：__________________", "实习导师：__________________"],
-        ["实习起止：____年__月__日  至  ____年__月__日", "考核日期：____年__月__日", ""],
+        [_p("姓名", label_style), _p(info.name, value_style), _p("性别", label_style), _p(info.gender, value_style)],
+        [_p("出生日期", label_style), _p(info.birth_date, value_style), _p("联系电话", label_style), _p(info.phone, value_style)],
+        [_p("学校", label_style), _p(info.school, value_style), _p("学院", label_style), _p(info.college, value_style)],
+        [_p("专业", label_style), _p(info.major, value_style), _p("学号", label_style), _p(info.student_id, value_style)],
+        [_p("邮箱", label_style), _p(info.email, value_style), _p("实习导师", label_style), _p(info.mentor, value_style)],
+        [_p("实习部门", label_style), _p(info.department, value_style), _p("实习岗位", label_style), _p(info.position, value_style)],
+        [
+            _p("实习起止", label_style),
+            _p(f"{info.start_date}  至  {info.end_date}", value_style),
+            _p("考核日期", label_style),
+            _p(info.assess_date, value_style),
+        ],
     ]
     info_table = Table(
         info_rows,
-        colWidths=[72 * mm, 50 * mm, 44 * mm],
-        rowHeights=[10.5 * mm] * len(info_rows),
+        colWidths=[22 * mm, 66 * mm, 22 * mm, 66 * mm],
+        rowHeights=[10.2 * mm] * len(info_rows),
         hAlign="LEFT",
     )
     info_table.setStyle(
         TableStyle(
             [
                 ("FONTNAME", (0, 0), (-1, -1), FONT_NAME),
-                ("FONTSIZE", (0, 0), (-1, -1), 10.5),
+                ("FONTSIZE", (0, 0), (-1, -1), 10.2),
                 ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
                 ("LEFTPADDING", (0, 0), (-1, -1), 6),
                 ("RIGHTPADDING", (0, 0), (-1, -1), 6),
-                ("TOPPADDING", (0, 0), (-1, -1), 4),
-                ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+                ("TOPPADDING", (0, 0), (-1, -1), 3),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
                 ("BOX", (0, 0), (-1, -1), 1, colors.black),
                 ("INNERGRID", (0, 0), (-1, -1), 0.6, colors.black),
+                ("BACKGROUND", (0, 0), (0, -1), colors.whitesmoke),
+                ("BACKGROUND", (2, 0), (2, -1), colors.whitesmoke),
             ]
         )
     )
@@ -256,7 +350,7 @@ def build_pdf(out_path: Path) -> Path:
         )
     )
 
-    doc.build(story)
+    doc.build(story, onFirstPage=_on_first_page, onLaterPages=_on_later_pages)
     return out_path
 
 
@@ -269,7 +363,26 @@ def main() -> None:
     )
     args = parser.parse_args()
 
-    out = build_pdf(Path(args.out))
+    # 默认填入用户提供的信息
+    info = InternInfo(
+        name="罗文倩",
+        gender="女",
+        birth_date="2003-10-08",
+        school="四川轻化工大学",
+        college="计算机科学与工程学院",
+        major="软件工程",
+        student_id="22181030432",
+        phone="18282301870",
+        email="lwqyb@foxmail.com",
+        department="后端部门",
+        position="Java开发",
+        mentor="张星星",
+        start_date="2025-06-17",
+        end_date="2025-10-31",
+        assess_date="2025-10-31",
+    )
+
+    out = build_pdf(Path(args.out), info=info)
     print(str(out))
 
 
